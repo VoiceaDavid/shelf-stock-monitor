@@ -1,11 +1,12 @@
-# Runs the whole cloud side on one machine:  docker compose up --build
-# Owner page: http://localhost:8000   MQTT (TLS): port 8883
+# The whole system:  ./scripts/run.sh   (or: docker compose up -d --build)
+# Owner page: http://localhost:8000 (login from .env)   MQTT over TLS: port 8883
+# All secrets come from .env (created by ./scripts/install.sh, git-ignored).
 services:
   db:
     image: postgres:16
     environment:
       POSTGRES_USER: shelf
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shelf}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is missing in .env - run ./scripts/install.sh}
       POSTGRES_DB: shelf
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -29,7 +30,7 @@ services:
     build: ./cloud
     env_file: .env
     environment:
-      DATABASE_URL: postgresql+psycopg://shelf:${POSTGRES_PASSWORD:-shelf}@db:5432/shelf
+      DATABASE_URL: postgresql+psycopg://shelf:${POSTGRES_PASSWORD}@db:5432/shelf
       MQTT_HOST: mosquitto
       MQTT_CA_FILE: /certs/ca.crt
     volumes:
@@ -41,6 +42,21 @@ services:
         condition: service_healthy
       mosquitto:
         condition: service_started
+    restart: unless-stopped
+
+  # Fake shelf (stands in for the ESP32). Type counts with: ./scripts/simulate.sh
+  simulator:
+    build: ./tools
+    command: ["--host", "mosquitto", "--device", "shelf-sim", "--positions", "3"]
+    environment:
+      SIM_PASSWORD: ${SIMULATOR_PASSWORD:?SIMULATOR_PASSWORD is missing in .env - run ./scripts/install.sh}
+      SIM_CA: /certs/ca.crt
+    volumes:
+      - ./broker/certs/ca.crt:/certs/ca.crt:ro
+    stdin_open: true
+    tty: true
+    depends_on:
+      - mosquitto
     restart: unless-stopped
 
 volumes:

@@ -9,6 +9,10 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://shelf:shelf@db:5432/shelf"
 
+    # Owner page login (HTTP Basic). The password must come from .env.
+    owner_username: str = "owner"
+    owner_password: str = ""
+
     # MQTT broker (TLS)
     mqtt_host: str = "mosquitto"
     mqtt_port: int = 8883
