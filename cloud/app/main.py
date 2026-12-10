@@ -6,7 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
@@ -16,8 +16,10 @@ from .config import get_settings
 from .db import SessionLocal, init_db
 from .models import Device, Position, Product, StockChange
 from .mqtt_worker import MqttWorker
+from .security import check_secrets, require_owner
 from .shopify import ShopifyClient, ShopifyError, Variant
 from .sync import SyncWorker, sync_position
+from .validation import MAX_ITEMS, InvalidMessage, parse_variant_choice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
@@ -32,6 +34,7 @@ DEMO_VARIANTS = [  # used only when SHOPIFY_DRY_RUN=true
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
+    check_secrets(settings)  # refuse to start with missing or weak secrets
     init_db()
     app.state.shop = ShopifyClient(settings)
     app.state.sync = SyncWorker(app.state.shop)
@@ -46,6 +49,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Shelf-Stock Monitor", lifespan=lifespan)
+
+# Every page and API route below needs the owner login; only /health is public.
+router = APIRouter(dependencies=[Depends(require_owner)])
 
 
 def get_db():
@@ -65,7 +71,7 @@ def _back(msg: str = "") -> RedirectResponse:
 
 
 # ---------- pages ----------
-@app.get("/")
+@router.get("/")
 def dashboard(request: Request, msg: str = "", db: Session = Depends(get_db)):
     positions = db.scalars(select(Position).order_by(Position.device_id, Position.channel)).all()
     devices = db.scalars(select(Device).order_by(Device.id)).all()
@@ -78,7 +84,7 @@ def dashboard(request: Request, msg: str = "", db: Session = Depends(get_db)):
     )
 
 
-@app.get("/positions/{position_id}/link")
+@router.get("/positions/{position_id}/link")
 def link_form(request: Request, position_id: int, db: Session = Depends(get_db)):
     pos = _position(db, position_id)
     error = ""
@@ -95,7 +101,7 @@ def link_form(request: Request, position_id: int, db: Session = Depends(get_db))
     )
 
 
-@app.post("/positions/{position_id}/link")
+@router.post("/positions/{position_id}/link")
 def link_save(
     request: Request,
     position_id: int,
@@ -105,9 +111,12 @@ def link_save(
 ):
     """FR-04: one position <-> exactly one product variant. FR-05: threshold."""
     pos = _position(db, position_id)
-    variant_id, inventory_item_id, title = variant.split("|", 2)
-    if threshold < 0:
-        raise HTTPException(400, "threshold must be 0 or more")
+    try:
+        variant_id, inventory_item_id, title = parse_variant_choice(variant)
+    except InvalidMessage as e:
+        raise HTTPException(400, str(e))
+    if not 0 <= threshold <= MAX_ITEMS:
+        raise HTTPException(400, f"threshold must be between 0 and {MAX_ITEMS}")
 
     other = db.scalar(select(Product).where(Product.variant_id == variant_id))
     if other and other.position_id not in (None, pos.id):
@@ -127,7 +136,7 @@ def link_save(
     return _back(f"Linked {pos.label} to {title}")
 
 
-@app.post("/positions/{position_id}/unlink")
+@router.post("/positions/{position_id}/unlink")
 def unlink(position_id: int, db: Session = Depends(get_db)):
     pos = _position(db, position_id)
     if pos.product:
@@ -136,17 +145,17 @@ def unlink(position_id: int, db: Session = Depends(get_db)):
     return _back(f"Unlinked {pos.label}")
 
 
-@app.post("/positions/{position_id}/tare")
+@router.post("/positions/{position_id}/tare")
 def tare(request: Request, position_id: int, db: Session = Depends(get_db)):
     pos = _position(db, position_id)
     return _command(request, pos, {"pos": pos.channel, "action": "tare"}, "Tare sent: plate must be empty")
 
 
-@app.post("/positions/{position_id}/calibrate")
+@router.post("/positions/{position_id}/calibrate")
 def calibrate(request: Request, position_id: int, items: int = Form(10), db: Session = Depends(get_db)):
     pos = _position(db, position_id)
-    if not 1 <= items <= 20:
-        raise HTTPException(400, "items must be between 1 and 20")
+    if not 1 <= items <= MAX_ITEMS:
+        raise HTTPException(400, f"items must be between 1 and {MAX_ITEMS}")
     return _command(
         request, pos, {"pos": pos.channel, "action": "calibrate", "items": items},
         f"Calibration sent: {items} items must be on the plate",
@@ -160,7 +169,7 @@ def _command(request: Request, pos: Position, payload: dict, ok_msg: str):
     return _back(ok_msg)
 
 
-@app.post("/positions/{position_id}/sync")
+@router.post("/positions/{position_id}/sync")
 def sync_now(request: Request, position_id: int, db: Session = Depends(get_db)):
     pos = _position(db, position_id)
     result = sync_position(db, request.app.state.shop, pos.id)
@@ -168,7 +177,7 @@ def sync_now(request: Request, position_id: int, db: Session = Depends(get_db)):
 
 
 # ---------- JSON API ----------
-@app.get("/api/positions")
+@router.get("/api/positions")
 def api_positions(db: Session = Depends(get_db)):
     return [
         {
@@ -189,3 +198,6 @@ def api_positions(db: Session = Depends(get_db)):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+app.include_router(router)

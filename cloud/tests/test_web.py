@@ -5,6 +5,7 @@ from sqlalchemy import select
 from app.main import DEMO_VARIANTS, app
 from app.models import Product
 from app.stock import handle_event
+from conftest import owner_headers
 
 
 def form_value(v):
@@ -13,7 +14,7 @@ def form_value(v):
 
 def test_dashboard_shows_position_and_count(db):
     handle_event(db, "shelf-01", {"pos": 1, "old": 5, "new": 4, "seq": 1})
-    with TestClient(app) as c:
+    with TestClient(app, headers=owner_headers()) as c:
         r = c.get("/")
     assert r.status_code == 200
     assert "shelf-01 / P1" in r.text
@@ -22,7 +23,7 @@ def test_dashboard_shows_position_and_count(db):
 
 def test_link_position_to_product_and_threshold(db):
     pos = handle_event(db, "shelf-01", {"pos": 1, "old": 5, "new": 4, "seq": 1})
-    with TestClient(app) as c:
+    with TestClient(app, headers=owner_headers()) as c:
         assert "Chocolate bar 100 g" in c.get(f"/positions/{pos.id}/link").text
         r = c.post(f"/positions/{pos.id}/link", data={"variant": form_value(DEMO_VARIANTS[0]), "threshold": 3})
         assert r.status_code == 200
@@ -35,7 +36,7 @@ def test_one_product_cannot_be_linked_to_two_positions(db):
     p1 = handle_event(db, "shelf-01", {"pos": 1, "old": 5, "new": 4, "seq": 1})
     p2 = handle_event(db, "shelf-01", {"pos": 2, "old": 5, "new": 4, "seq": 2})
     v = form_value(DEMO_VARIANTS[0])
-    with TestClient(app) as c:
+    with TestClient(app, headers=owner_headers()) as c:
         c.post(f"/positions/{p1.id}/link", data={"variant": v, "threshold": 3})
         r = c.post(f"/positions/{p2.id}/link", data={"variant": v, "threshold": 3})
     assert "already linked" in r.text
@@ -45,7 +46,7 @@ def test_one_product_cannot_be_linked_to_two_positions(db):
 
 def test_relinking_a_position_frees_the_old_product(db):
     pos = handle_event(db, "shelf-01", {"pos": 1, "old": 5, "new": 4, "seq": 1})
-    with TestClient(app) as c:
+    with TestClient(app, headers=owner_headers()) as c:
         c.post(f"/positions/{pos.id}/link", data={"variant": form_value(DEMO_VARIANTS[0]), "threshold": 3})
         c.post(f"/positions/{pos.id}/link", data={"variant": form_value(DEMO_VARIANTS[1]), "threshold": 2})
     db.expire_all()
@@ -55,11 +56,11 @@ def test_relinking_a_position_frees_the_old_product(db):
 
 def test_calibrate_without_broker_shows_message(db):
     pos = handle_event(db, "shelf-01", {"pos": 1, "old": 5, "new": 4, "seq": 1})
-    with TestClient(app) as c:
+    with TestClient(app, headers=owner_headers()) as c:
         r = c.post(f"/positions/{pos.id}/calibrate", data={"items": 10})
     assert "Could not reach the MQTT broker" in r.text
 
 
 def test_health():
-    with TestClient(app) as c:
+    with TestClient(app) as c:  # /health stays public, no login
         assert c.get("/health").json() == {"status": "ok"}

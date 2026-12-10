@@ -11,6 +11,7 @@ from .config import Settings
 from .db import SessionLocal
 from .stock import handle_calib, handle_event, handle_heartbeat
 from .sync import SyncWorker
+from .validation import InvalidMessage, parse_message
 
 log = logging.getLogger(__name__)
 
@@ -47,10 +48,9 @@ class MqttWorker:
 
     def _on_message(self, client, userdata, message):
         try:
-            _, device_id, kind = message.topic.split("/", 2)
-            payload = json.loads(message.payload)
-        except ValueError:
-            log.warning("ignored message on %s", message.topic)
+            device_id, kind, payload = parse_message(message.topic, message.payload)
+        except InvalidMessage as e:
+            log.warning("rejected message on %s: %s", message.topic, e)
             return
         with SessionLocal() as db:
             try:

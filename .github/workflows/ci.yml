@@ -1,0 +1,49 @@
+# Runs on every push and pull request (offer test T-02).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  cloud-tests:
+    name: Cloud service tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: cloud/requirements-dev.txt
+      - run: pip install -r cloud/requirements-dev.txt
+      - run: pytest -q
+        working-directory: cloud
+
+  firmware-logic-tests:
+    name: Counting logic tests (PC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -Wall -Werror -Ifirmware/shelf_node firmware/test/test_counting.cpp -o test_counting && ./test_counting
+
+  firmware-build:
+    name: ESP32 firmware compiles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the example config (real config.h is never committed)
+        run: cp firmware/shelf_node/config.example.h firmware/shelf_node/config.h
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: esp32:esp32:esp32
+          platforms: |
+            - name: esp32:esp32
+              source-url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          libraries: |
+            - name: HX711
+            - name: PubSubClient
+            - name: ArduinoJson
+          sketch-paths: |
+            - firmware/shelf_node
+          enable-deltas-report: false

@@ -14,6 +14,7 @@ exactly like the firmware does (after its 6 s stability wait).
 """
 import argparse
 import json
+import os
 import ssl
 import threading
 import time
@@ -26,12 +27,15 @@ def main() -> None:
     ap.add_argument("--host", default="localhost")
     ap.add_argument("--port", type=int, default=8883)
     ap.add_argument("--device", default="shelf-sim")
-    ap.add_argument("--password", required=True)
-    ap.add_argument("--ca", default="broker/certs/ca.crt")
+    ap.add_argument("--password", default=os.environ.get("SIM_PASSWORD"),
+                    help="device password (default: $SIM_PASSWORD)")
+    ap.add_argument("--ca", default=os.environ.get("SIM_CA", "broker/certs/ca.crt"))
     ap.add_argument("--positions", type=int, default=3)
     ap.add_argument("--start", type=int, default=10, help="initial items per position")
     ap.add_argument("--script", help="semicolon-separated commands to run, then exit, e.g. '1 7;1 6'")
     args = ap.parse_args()
+    if not args.password:
+        ap.error("no password: use --password or set SIM_PASSWORD")
 
     counts = {p: args.start for p in range(1, args.positions + 1)}
     seq = [int(time.time())]  # increases across restarts, like the persisted seq on the ESP32
@@ -112,8 +116,14 @@ def main() -> None:
             time.sleep(0.5)
         time.sleep(1)
     else:
-        while handle(input("> ")):
-            pass
+        while True:
+            try:
+                line = input("> ")
+            except EOFError:  # no keyboard attached (e.g. started by docker compose): keep sending heartbeats
+                while True:
+                    time.sleep(3600)
+            if not handle(line):
+                break
     c.loop_stop()
 
 

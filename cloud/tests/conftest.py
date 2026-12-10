@@ -6,6 +6,8 @@ from pathlib import Path
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test.db")
 os.environ.setdefault("MQTT_ENABLED", "false")
 os.environ.setdefault("SHOPIFY_DRY_RUN", "true")
+os.environ.setdefault("OWNER_USERNAME", "owner")
+os.environ.setdefault("OWNER_PASSWORD", "test-owner-password-123")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
@@ -20,3 +22,10 @@ def db():
     Base.metadata.create_all(engine)
     with SessionLocal() as session:
         yield session
+
+
+def owner_headers(password="test-owner-password-123", user="owner"):
+    """HTTP Basic header for the owner login."""
+    import base64
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
